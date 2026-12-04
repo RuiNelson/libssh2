@@ -1404,7 +1404,8 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
        EAGAIN, we must continue at the same spot to continue the previously
        interrupted operation.  This is done using a state machine to record
        what phase of execution we were at.  The state is stored in
-       sftp->read_state.
+       handle->u.file.read_state, so that an interrupted read is only
+       resumed on its own handle.
 
        ssh2_NB_state_idle: The first phase is where we prepare multiple
        FXP_READ packets to do optimistic read-ahead.  We send off as many as
@@ -1424,7 +1425,7 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
        EAGAIN but the state machine ensures we skip the first and second phases
        on the next call and resume sending. */
 
-    switch(sftp->read_state) {
+    switch(filep->read_state) {
     case ssh2_NB_state_idle:
         sftp->last_errno = LIBSSH2_FX_OK;
 
@@ -1553,7 +1554,7 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
         SSH2_FALLTHROUGH();
     case ssh2_NB_state_sent:
 
-        sftp->read_state = ssh2_NB_state_idle;
+        filep->read_state = ssh2_NB_state_idle;
 
         /* move through the READ packets that have not been sent and send as
            many as possible - remember that we do not block */
@@ -1566,7 +1567,7 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                                         &chunk->packet[chunk->sent],
                                         chunk->lefttosend);
                 if(rc < 0) {
-                    sftp->read_state = ssh2_NB_state_sent;
+                    filep->read_state = ssh2_NB_state_sent;
                     return rc;
                 }
 
@@ -1592,7 +1593,7 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
 
     case ssh2_NB_state_sent2:
 
-        sftp->read_state = ssh2_NB_state_idle;
+        filep->read_state = ssh2_NB_state_idle;
 
         /*
          * Count all ACKed packets and act on the contents of them.
@@ -1631,7 +1632,7 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                                 "Response too small");
             }
             else if(rc < 0) {
-                sftp->read_state = ssh2_NB_state_sent2;
+                filep->read_state = ssh2_NB_state_sent2;
                 return rc;
             }
 
@@ -2506,6 +2507,9 @@ void libssh2_sftp_seek64(LIBSSH2_SFTP_HANDLE *handle, libssh2_uint64_t offset)
     /* discard all pending requests and currently read data */
     sftp_packetlist_flush(handle);
 
+    /* an interrupted sftp_read() has nothing left to resume */
+    handle->u.file.read_state = ssh2_NB_state_idle;
+
     /* free the left received buffered data */
     if(handle->u.file.data_left) {
         SSH2_SAFEFREE(handle->sftp->channel->session, handle->u.file.data);
@@ -2659,7 +2663,6 @@ static int sftp_close_handle(LIBSSH2_SFTP_HANDLE *handle)
     }
 
     sftp_packetlist_flush(handle);
-    sftp->read_state = ssh2_NB_state_idle;
 
     handle->close_state = ssh2_NB_state_idle;
 

@@ -101,6 +101,9 @@ struct _LIBSSH2_SFTP_HANDLE {
             size_t data_left;
 
             char eof; /* we have read to the end */
+
+            /* State variable used in sftp_read() */
+            ssh2_NB_states read_state;
         } file;
         struct ssh2_sftp_handle_dir_data {
             uint32_t names_left;
@@ -151,9 +154,6 @@ struct _LIBSSH2_SFTP {
     uint32_t open_packet_len; /* 32-bit on the wire */
     size_t open_packet_sent;
     uint32_t open_request_id;
-
-    /* State variable used in sftp_read() */
-    ssh2_NB_states read_state;
 
     /* State variable used in sftp_packet_read() */
     ssh2_NB_states packet_state;
