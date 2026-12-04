@@ -80,7 +80,34 @@
 #include <wolfssl/openssl/pem.h>
 #include <wolfssl/openssl/rand.h>
 
-#else /* !LIBSSH2_WOLFSSL */
+#elif defined(LIBSSH2_SWIFTSFTP_OPENSSL)
+
+/* OpenSSL prepared for SwiftSFTP, reached through package-qualified
+   paths so that another openssl/ tree earlier in the search path
+   (for example Xcode's shared include directory) is never used. */
+#include <SwiftSFTP_OpenSSL/opensslv.h>
+#include <SwiftSFTP_OpenSSL/opensslconf.h>
+#include <SwiftSFTP_OpenSSL/sha.h>
+#include <SwiftSFTP_OpenSSL/rsa.h>
+#ifndef OPENSSL_NO_DSA
+#include <SwiftSFTP_OpenSSL/dsa.h>
+#endif
+#ifndef OPENSSL_NO_MD5
+#include <SwiftSFTP_OpenSSL/md5.h>
+#endif
+#include <SwiftSFTP_OpenSSL/err.h>
+#include <SwiftSFTP_OpenSSL/evp.h>
+#include <SwiftSFTP_OpenSSL/hmac.h>
+#include <SwiftSFTP_OpenSSL/bn.h>
+#include <SwiftSFTP_OpenSSL/pem.h>
+#include <SwiftSFTP_OpenSSL/rand.h>
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+#define USE_OPENSSL_3 1
+#include <SwiftSFTP_OpenSSL/core_names.h>
+#endif
+
+#else /* !LIBSSH2_WOLFSSL && !LIBSSH2_SWIFTSFTP_OPENSSL */
 
 #include <openssl/opensslv.h>
 #include <openssl/opensslconf.h>
@@ -104,7 +131,7 @@
 #include <openssl/core_names.h>
 #endif
 
-#endif /* LIBSSH2_WOLFSSL */
+#endif /* LIBSSH2_WOLFSSL, LIBSSH2_SWIFTSFTP_OPENSSL */
 
 #ifdef LIBSSH2_WOLFSSL
 #  define SSH2_CRYPTO_ENGINE_NAME "wolfSSL"
