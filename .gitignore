@@ -50,3 +50,6 @@ tags
 TAGS
 tap-driver.sh
 test-driver
+
+# macOS
+.DS_Store
