@@ -112,6 +112,13 @@ static const char *ssh2_build_options =
     "off"
 #endif
     " "
+    "ML-DSA:"
+#if LIBSSH2_MLDSA
+    "on"
+#else
+    "off"
+#endif
+    " "
     "AES-GCM:"
 #if LIBSSH2_AES_GCM
     "on"

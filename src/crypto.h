@@ -123,6 +123,20 @@ void ssh2_hmac_cleanup(ssh2_hmac_ctx *ctx);
 #define SSH2_MLKEM_1024_PUBLIC_KEY_LEN  1568
 #define SSH2_MLKEM_1024_CIPHERTEXT      1568
 
+/* ssh-mldsa44-ed25519: draft-miller-sshm-mldsa44-ed25519-composite-sigs.
+   The public key is the ML-DSA-44 public key followed by the Ed25519 one,
+   the private key the two 32-byte seeds in the same order, and the
+   signature the ML-DSA-44 signature followed by the Ed25519 one. */
+#define SSH2_MLDSA44_PUBLIC_KEY_LEN             1312
+#define SSH2_MLDSA44_SEED_LEN                   32
+#define SSH2_MLDSA44_SIG_LEN                    2420
+#define SSH2_MLDSA44_ED25519_PUBLIC_KEY_LEN \
+    (SSH2_MLDSA44_PUBLIC_KEY_LEN + SSH2_ED25519_KEY_LEN)
+#define SSH2_MLDSA44_ED25519_PRIVATE_KEY_LEN \
+    (SSH2_MLDSA44_SEED_LEN + SSH2_ED25519_KEY_LEN)
+#define SSH2_MLDSA44_ED25519_SIG_LEN \
+    (SSH2_MLDSA44_SIG_LEN + SSH2_ED25519_SIG_LEN)
+
 #if LIBSSH2_RSA
 int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
                  const unsigned char *edata, size_t elen,
@@ -267,6 +281,32 @@ int ssh2_mlkem_get_sk(unsigned char *out_shared_key,
                       uint8_t *private_key,
                       uint8_t *server_ciphertext);
 #endif /* LIBSSH2_MLKEM */
+
+#if LIBSSH2_MLDSA
+int ssh2_mldsa44_ed25519_new_public(ssh2_mldsa44_ed25519_ctx **ctx,
+                                    LIBSSH2_SESSION *session,
+                                    const unsigned char *raw_pub_key,
+                                    size_t key_len);
+
+int ssh2_mldsa44_ed25519_new_priv(ssh2_mldsa44_ed25519_ctx **ctx,
+                                  LIBSSH2_SESSION *session,
+                                  const char *filename,
+                                  const char *blob, size_t blob_len,
+                                  const char *passphrase);
+
+int ssh2_mldsa44_ed25519_sign(ssh2_mldsa44_ed25519_ctx *ctx,
+                              LIBSSH2_SESSION *session,
+                              uint8_t **out_sig, size_t *out_sig_len,
+                              const uint8_t *message, size_t message_len);
+int ssh2_mldsa44_ed25519_verify(ssh2_mldsa44_ed25519_ctx *ctx,
+                                LIBSSH2_SESSION *session,
+                                const uint8_t *s, size_t s_len,
+                                const uint8_t *m, size_t m_len);
+#ifndef ssh2_mldsa44_ed25519_free
+void ssh2_mldsa44_ed25519_free(ssh2_mldsa44_ed25519_ctx *ctx,
+                               LIBSSH2_SESSION *session);
+#endif
+#endif /* LIBSSH2_MLDSA */
 
 int ssh2_cipher_init(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
                      unsigned char *iv, unsigned char *secret, int encrypt);

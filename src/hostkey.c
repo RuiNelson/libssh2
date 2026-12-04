@@ -1224,6 +1224,158 @@ static const struct hostkey_method hostkey_method_ssh_ed25519_cert = {
 
 #endif /* LIBSSH2_ED25519 */
 
+#if LIBSSH2_MLDSA
+
+/* *********************
+ * ssh-mldsa44-ed25519 *
+ ********************* */
+
+static int hostkey_method_ssh_mldsa44_ed25519_dtor(LIBSSH2_SESSION *session,
+                                                   void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *ctx = (ssh2_mldsa44_ed25519_ctx *)(*abstract);
+
+    if(ctx)
+        ssh2_mldsa44_ed25519_free(ctx, session);
+
+    *abstract = NULL;
+
+    return 0;
+}
+
+/*
+ * Initialize the server host key working area from its public key blob
+ */
+static int hostkey_method_ssh_mldsa44_ed25519_init(
+    LIBSSH2_SESSION *session,
+    const unsigned char *hostkey_data,
+    size_t hostkey_data_len,
+    void **abstract)
+{
+    size_t key_len;
+    unsigned char *key;
+    ssh2_mldsa44_ed25519_ctx *ctx = NULL;
+    struct string_buf buf;
+
+    if(*abstract) {
+        hostkey_method_ssh_mldsa44_ed25519_dtor(session, abstract);
+        *abstract = NULL;
+    }
+
+    buf.data = SSH2_UNCONST(hostkey_data);
+    buf.dataptr = buf.data;
+    buf.len = hostkey_data_len;
+
+    if(ssh2_match_string(&buf, "ssh-mldsa44-ed25519"))
+        return -1;
+
+    /* public key */
+    if(ssh2_get_string(&buf, &key, &key_len))
+        return -1;
+
+    if(!ssh2_eob(&buf))
+        return -1;
+
+    if(ssh2_mldsa44_ed25519_new_public(&ctx, session, key, key_len) != 0)
+        return -1;
+
+    *abstract = ctx;
+
+    return 0;
+}
+
+/*
+ * Load a Private Key from an OpenSSH file or blob
+ */
+static int hostkey_method_ssh_mldsa44_ed25519_initPEM(
+    LIBSSH2_SESSION *session,
+    const char *privkeyfile,
+    const char *privkeyblob,
+    size_t privkeyblob_len,
+    const char *passphrase,
+    void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *ctx = NULL;
+
+    if(*abstract) {
+        hostkey_method_ssh_mldsa44_ed25519_dtor(session, abstract);
+        *abstract = NULL;
+    }
+
+    if(ssh2_mldsa44_ed25519_new_priv(&ctx, session,
+                                     privkeyfile, privkeyblob, privkeyblob_len,
+                                     passphrase))
+        return -1;
+
+    *abstract = ctx;
+
+    return 0;
+}
+
+/*
+ * Verify signature created by remote
+ */
+static int hostkey_method_ssh_mldsa44_ed25519_sig_verify(
+    LIBSSH2_SESSION *session,
+    const unsigned char *sig,
+    size_t sig_len,
+    const unsigned char *m,
+    size_t m_len, void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *ctx = (ssh2_mldsa44_ed25519_ctx *)(*abstract);
+    unsigned char *blob;
+    size_t blob_len;
+    struct string_buf buf;
+
+    buf.data = SSH2_UNCONST(sig);
+    buf.dataptr = buf.data;
+    buf.len = sig_len;
+
+    /* string "ssh-mldsa44-ed25519" + string signature */
+    if(ssh2_match_string(&buf, "ssh-mldsa44-ed25519") ||
+       ssh2_get_string(&buf, &blob, &blob_len) ||
+       !ssh2_eob(&buf) ||
+       blob_len != SSH2_MLDSA44_ED25519_SIG_LEN)
+        return -1;
+
+    return ssh2_mldsa44_ed25519_verify(ctx, session, blob, blob_len,
+                                       m, m_len);
+}
+
+/*
+ * Construct a signature from an array of vectors
+ */
+static int hostkey_method_ssh_mldsa44_ed25519_signv(
+    LIBSSH2_SESSION *session,
+    unsigned char **signature,
+    size_t *signature_len,
+    int veccount,
+    const struct iovec datavec[],
+    void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *ctx = (ssh2_mldsa44_ed25519_ctx *)(*abstract);
+
+    if(veccount != 1)
+        return -1;
+
+    return ssh2_mldsa44_ed25519_sign(ctx, session, signature, signature_len,
+                                     (const uint8_t *)datavec[0].iov_base,
+                                     datavec[0].iov_len);
+}
+
+static const struct hostkey_method hostkey_method_ssh_mldsa44_ed25519 = {
+    "ssh-mldsa44-ed25519",
+    SSH2_SHA256_DIG_LEN,
+    hostkey_method_ssh_mldsa44_ed25519_init,
+    hostkey_method_ssh_mldsa44_ed25519_initPEM,
+    hostkey_method_ssh_mldsa44_ed25519_sig_verify,
+    hostkey_method_ssh_mldsa44_ed25519_signv,
+    NULL, /* encrypt */
+    hostkey_method_ssh_mldsa44_ed25519_dtor,
+};
+
+#endif /* LIBSSH2_MLDSA */
+
 /*
  * Host Key order matches OpenSSH for compatibility
  */
@@ -1255,6 +1407,12 @@ static const struct hostkey_method *hostkey_methods[] = {
     &hostkey_method_ssh_rsa_sha2_512,
     &hostkey_method_ssh_rsa_sha2_256,
 #endif /* LIBSSH2_RSA_SHA2 */
+#endif /* LIBSSH2_RSA */
+#if LIBSSH2_MLDSA
+    /* last, as in OpenSSH's default HostKeyAlgorithms */
+    &hostkey_method_ssh_mldsa44_ed25519,
+#endif
+#if LIBSSH2_RSA
 #if LIBSSH2_RSA_SHA1
     &hostkey_method_ssh_rsa,
     &hostkey_method_ssh_rsa_cert,
@@ -1324,6 +1482,10 @@ static int hostkey_type(const unsigned char *hostkey, size_t len)
     static const unsigned char ed25519[] = {
         0, 0, 0, 0x0b, 's', 's', 'h', '-', 'e', 'd', '2', '5', '5', '1', '9'
     };
+    static const unsigned char mldsa44_ed25519[] = {
+        0, 0, 0, 0x13, 's', 's', 'h', '-', 'm', 'l', 'd', 's', 'a', '4', '4',
+        '-', 'e', 'd', '2', '5', '5', '1', '9'
+    };
 
     if(len < 11)
         return LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
@@ -1353,6 +1515,9 @@ static int hostkey_type(const unsigned char *hostkey, size_t len)
 
     if(!memcmp(ecdsa_521, hostkey, 23))
         return LIBSSH2_HOSTKEY_TYPE_ECDSA_521;
+
+    if(!memcmp(mldsa44_ed25519, hostkey, 23))
+        return LIBSSH2_HOSTKEY_TYPE_MLDSA44_ED25519;
 
     return LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
 }

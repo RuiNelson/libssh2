@@ -197,6 +197,15 @@
 # define LIBSSH2_MLKEM 0
 #endif
 
+/* ML-DSA-44 composite signatures, with Ed25519 (ssh-mldsa44-ed25519) */
+#if LIBSSH2_ED25519 && !defined(LIBSSH2_WOLFSSL) && \
+    OPENSSL_VERSION_NUMBER >= 0x30500000L && \
+    !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_ML_DSA)
+# define LIBSSH2_MLDSA 1
+#else
+# define LIBSSH2_MLDSA 0
+#endif
+
 #ifdef OPENSSL_NO_MD5
 # define LIBSSH2_MD5 0
 #else
@@ -340,6 +349,14 @@ typedef enum {
 #define ssh2_ed25519_free(ed_ctx, session) \
     (EVP_PKEY_free(ed_ctx), (void)(session))
 #endif /* LIBSSH2_ED25519 */
+
+#if LIBSSH2_MLDSA
+struct ssh2_mldsa44_ed25519_key {
+    EVP_PKEY *mldsa;    /* ML-DSA-44 component */
+    EVP_PKEY *ed25519;  /* Ed25519 component */
+};
+#define ssh2_mldsa44_ed25519_ctx     struct ssh2_mldsa44_ed25519_key
+#endif /* LIBSSH2_MLDSA */
 
 #define SSH2_CIPHER_T(name)          const EVP_CIPHER *(*(name))(void)
 
