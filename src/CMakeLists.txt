@@ -146,6 +146,7 @@ if(NOT LIBSSH2_DISABLE_INSTALL)
     "${PROJECT_SOURCE_DIR}/include/libssh2.h"
     "${PROJECT_SOURCE_DIR}/include/libssh2_publickey.h"
     "${PROJECT_SOURCE_DIR}/include/libssh2_sftp.h"
+    "${PROJECT_SOURCE_DIR}/include/libssh2_swiftsftp.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
   if(BUILD_STATIC_LIBS)

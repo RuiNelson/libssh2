@@ -29,6 +29,7 @@ CSOURCES =              \
   scp.c                 \
   session.c             \
   sftp.c                \
+  swiftsftp.c           \
   transport.c           \
   userauth.c            \
   userauth_kbd_packet.c \
