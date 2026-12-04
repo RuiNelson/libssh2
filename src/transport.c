@@ -973,11 +973,22 @@ static int transport_send_existing(LIBSSH2_SESSION *session,
     }
     else if(rc < 0) {
         /* nothing was sent */
-        if(rc != -EAGAIN)
-            /* send failure! */
+        if(rc != -EAGAIN) {
+            /* A fatal send cannot resume this packet. Allow local cleanup
+               to proceed instead of rejecting every later packet. */
+            p->ototal_num = 0;
+            p->olen = 0;
             return LIBSSH2_ERROR_SOCKET_SEND;
+        }
 
+#ifdef _WIN32
+        /* Wait for the socket to take data only: unread server data must
+           not wake a wait that cannot make progress until the pending
+           packet is out. */
+        session->socket_block_directions = LIBSSH2_SESSION_BLOCK_OUTBOUND;
+#else
         session->socket_block_directions |= LIBSSH2_SESSION_BLOCK_OUTBOUND;
+#endif
         return LIBSSH2_ERROR_EAGAIN;
     }
 
