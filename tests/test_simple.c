@@ -232,6 +232,72 @@ static int test_knownhost_ipv6(LIBSSH2_SESSION *session)
     return err > 0;
 }
 
+static int test_knownhost_check_raw_key(LIBSSH2_SESSION *session)
+{
+    /* an ssh-ed25519 host key in the blob form libssh2_session_hostkey()
+       returns, and the same key as a known_hosts file stores it */
+    static const unsigned char rawkey[] = {
+        0x00, 0x00, 0x00, 0x0b, 's', 's', 'h', '-',
+        'e', 'd', '2', '5', '5', '1', '9',
+        0x00, 0x00, 0x00, 0x20,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f
+    };
+    static const char line[] =
+        "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n";
+    const int typemask =
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN |
+        LIBSSH2_KNOWNHOST_KEYENC_RAW |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    unsigned char otherkey[sizeof(rawkey)];
+    LIBSSH2_KNOWNHOSTS *hosts;
+    int err = 0;
+    int rc;
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts) {
+        fprintf(stderr, "libssh2_knownhost_init() failed\n");
+        return 1;
+    }
+
+    rc = libssh2_knownhost_readline(hosts, line, sizeof(line) - 1,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc) {
+        fprintf(stderr, "libssh2_knownhost_readline() failed: %d\n", rc);
+        libssh2_knownhost_free(hosts);
+        return 1;
+    }
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)rawkey, sizeof(rawkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MATCH) {
+        fprintf(stderr, "knownhost raw key: expected MATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MATCH, rc);
+        err = 1;
+    }
+
+    /* a key that differs in one byte must still be reported as changed */
+    memcpy(otherkey, rawkey, sizeof(otherkey));
+    otherkey[sizeof(otherkey) - 1] ^= 0x01;
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)otherkey, sizeof(otherkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
+        fprintf(stderr, "knownhost raw key: expected MISMATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MISMATCH, rc);
+        err = 1;
+    }
+
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -371,6 +437,37 @@ static int test_ssh2_scp_parse_c_fields(void)
     prc = ssh2_scp_parse_c_fields("Cxyz 1 name\n", 12, &mode, &size);
     if(prc != -1) {
         fprintf(stderr, "scp_parse bad mode: prc=%d (want -1)\n", prc);
+        err++;
+    }
+
+    return err > 0;
+}
+
+/* A 0x80 length octet is the DER indefinite form and carries no length
+   octets. It must be rejected without reading past the element. The byte
+   after the 2-byte span is zero so that a parser reading it would take the
+   element as empty and accept it. */
+static int test_ssh2_pem_decode_indefinite(void)
+{
+    unsigned char seq[3] = { 0x30, 0x80, 0x00 };
+    unsigned char integer[3] = { 0x02, 0x80, 0x00 };
+    unsigned char *p;
+    unsigned char *i = NULL;
+    unsigned int ilen = 0;
+    size_t len;
+    int err = 0;
+
+    p = seq;
+    len = 2;
+    if(ssh2_pem_decode_sequence(&p, &len) == 0) {
+        fprintf(stderr, "pem_decode_sequence accepted indefinite length\n");
+        err++;
+    }
+
+    p = integer;
+    len = 2;
+    if(ssh2_pem_decode_integer(&p, &len, &i, &ilen) == 0) {
+        fprintf(stderr, "pem_decode_integer accepted indefinite length\n");
         err++;
     }
 
@@ -749,6 +846,134 @@ static int test_sftp_mkdir_resume_fail_cleanup(void)
     return err > 0;
 }
 
+static unsigned char sftp_wire[1024];
+static size_t sftp_wire_len;
+
+static LIBSSH2_SEND_FUNC(test_sftp_wire_send)
+{
+    (void)socket;
+    (void)flags;
+    (void)abstract;
+
+    if(length > sizeof(sftp_wire) - sftp_wire_len)
+        return -EAGAIN;
+
+    memcpy(&sftp_wire[sftp_wire_len], buffer, length);
+    sftp_wire_len += length;
+
+    return (ssize_t)length;
+}
+
+static LIBSSH2_RECV_FUNC(test_sftp_wire_recv)
+{
+    (void)socket;
+    (void)buffer;
+    (void)length;
+    (void)flags;
+    (void)abstract;
+    return -EAGAIN;
+}
+
+/* collect the SSH_MSG_CHANNEL_DATA payload from the plaintext packets */
+static size_t sftp_wire_channel_data(unsigned char *out, size_t out_len)
+{
+    size_t pos = 0;
+    size_t len = 0;
+
+    while(pos + 5 <= sftp_wire_len) {
+        uint32_t packet_length = ssh2_ntohu32(&sftp_wire[pos]);
+        const unsigned char *payload = &sftp_wire[pos + 5];
+        uint32_t data_len;
+
+        if(pos + 4 + packet_length > sftp_wire_len)
+            break;
+        if(payload[0] == SSH_MSG_CHANNEL_DATA) {
+            data_len = ssh2_ntohu32(payload + 5);
+            if(data_len <= out_len - len) {
+                memcpy(&out[len], payload + 9, data_len);
+                len += data_len;
+            }
+        }
+        pos += 4 + packet_length;
+    }
+
+    return len;
+}
+
+static int test_sftp_statvfs_partial_write(void)
+{
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_SFTP *sftp;
+    LIBSSH2_SFTP_STATVFS st;
+    unsigned char stream[256];
+    size_t stream_len;
+    /* 36 bytes of header + "/tmp/x" */
+    const size_t request_len = 36 + 6;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    sftp = SSH2_CALLOC(session, sizeof(*sftp));
+    if(!channel || !sftp) {
+        if(channel)
+            SSH2_FREE(session, channel);
+        if(sftp)
+            SSH2_FREE(session, sftp);
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    sftp_wire_len = 0;
+    session->send_cb = test_sftp_wire_send;
+    session->recv_cb = test_sftp_wire_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    /* the window only has room for the first 10 bytes of the request */
+    channel->session = session;
+    channel->local.window_size = 10;
+    channel->local.packet_size = 32768;
+    ssh2_list_add(&session->channels, &channel->node);
+    sftp->channel = channel;
+    sftp->version = 3;
+
+    rc = libssh2_sftp_statvfs(sftp, "/tmp/x", 6, &st);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "sftp statvfs: first call rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    channel->local.window_size = 1000;
+    rc = libssh2_sftp_statvfs(sftp, "/tmp/x", 6, &st);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "sftp statvfs: retry rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    /* the request must reach the channel exactly once */
+    stream_len = sftp_wire_channel_data(stream, sizeof(stream));
+    if(stream_len != request_len ||
+       ssh2_ntohu32(stream) != request_len - 4) {
+        fprintf(stderr, "sftp statvfs: sent %lu bytes (want %lu)\n",
+                (unsigned long)stream_len, (unsigned long)request_len);
+        err++;
+    }
+
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    libssh2_sftp_shutdown(sftp);
+    SSH2_FREE(session, sftp);
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 static const unsigned char *transport_feed;
 static size_t transport_feed_len;
 
@@ -826,10 +1051,13 @@ int main(int argc, char *argv[])
 
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
+    rc |= test_knownhost_check_raw_key(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
+    rc |= test_ssh2_pem_decode_indefinite();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
+    rc |= test_sftp_statvfs_partial_write();
 #if LIBSSH2_RSA_SHA2
     rc |= test_userauth_sign_algs_fail_cleanup(session);
 #endif

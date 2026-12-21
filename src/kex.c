@@ -1900,6 +1900,7 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
         /* parse INIT reply data */
         unsigned char *server_public_key;
         size_t shared_secret_len;
+        size_t ecdh_len, bn_len;
         size_t server_public_key_len;
         struct string_buf buf;
 
@@ -1955,8 +1956,18 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
-        shared_secret_len = SSH2_MLKEM_SHARED_SECRET_LEN +
-                            ssh2_bn_bytes(exchange_state->k);
+        /* The ECDH secret is a fixed-width byte array
+           (32 bytes for P-256, 48 for P-384), but ssh2_bn_to_bin()
+           omits leading zero bytes. Zero fill the field and write
+           the value right-aligned. */
+        ecdh_len = (curve == SSH2_EC_CURVE_NISTP256) ? 32 : 48;
+        bn_len = ssh2_bn_bytes(exchange_state->k);
+        if(bn_len == 0 || bn_len > ecdh_len) {
+            ret = ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                           "Invalid ECDH shared secret length");
+            goto clean_exit;
+        }
+        shared_secret_len = SSH2_MLKEM_SHARED_SECRET_LEN + ecdh_len;
         shared_secret = SSH2_ALLOC(session, shared_secret_len);
         if(!shared_secret) {
             ret = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
@@ -1975,8 +1986,10 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
+        memset(shared_secret + SSH2_MLKEM_SHARED_SECRET_LEN, 0, ecdh_len);
         if(ssh2_bn_to_bin(exchange_state->k,
-                          shared_secret + SSH2_MLKEM_SHARED_SECRET_LEN)) {
+                          shared_secret + SSH2_MLKEM_SHARED_SECRET_LEN +
+                          ecdh_len - bn_len)) {
             ssh2_explicit_zero(shared_secret, shared_secret_len);
             ret = ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                            "Cannot write shared secret");
@@ -2567,11 +2580,9 @@ static int kex_mlkem768x25519_sha256(
             goto clean_exit;
         }
 
-        /* The x25519 shared secret is a fixed-width 32-byte string, but
-           ssh2_bn_to_bin() omits leading zero bytes. Zero-fill the field and
-           write the value right-aligned; otherwise a secret with a leading
-           zero byte is left-shifted and the tail of shared_secret is hashed
-           uninitialized. */
+         /* The x25519 shared secret is a fixed-width 32-byte array, but
+           ssh2_bn_to_bin() omits leading zero bytes. Zero fill the field and
+           write the value right-aligned. */
         x25519_len = ssh2_bn_bytes(exchange_state->k);
         if(x25519_len == 0 || x25519_len > SSH2_ED25519_KEY_LEN) {
             ssh2_explicit_zero(shared_secret, sizeof(shared_secret));
@@ -2879,27 +2890,27 @@ static const struct kex_method kex_method_strict_client_extension = {
 
 static const struct kex_method *kex_methods[] = {
 #if LIBSSH2_MLKEM
+#if LIBSSH2_ECDSA
+    &kex_method_ssh_mlkem1024_nistp384_sha384,
+    &kex_method_ssh_mlkem768_nistp256_sha256,
+#endif
 #if LIBSSH2_ED25519
     &kex_method_ssh_mlkem768_x25519_sha256,
 #endif
-#if LIBSSH2_ECDSA
-    &kex_method_ssh_mlkem768_nistp256_sha256,
-    &kex_method_ssh_mlkem1024_nistp384_sha384,
-#endif
 #endif /* LIBSSH2_MLKEM */
+#if LIBSSH2_ECDSA
+    &kex_method_ecdh_sha2_nistp521,
+    &kex_method_ecdh_sha2_nistp384,
+    &kex_method_ecdh_sha2_nistp256,
+#endif
 #if LIBSSH2_ED25519
     &kex_method_ssh_curve25519_sha256,
     &kex_method_ssh_curve25519_sha256_libssh,
 #endif
-#if LIBSSH2_ECDSA
-    &kex_method_ecdh_sha2_nistp256,
-    &kex_method_ecdh_sha2_nistp384,
-    &kex_method_ecdh_sha2_nistp521,
-#endif
-    &kex_method_diffie_hellman_group_exchange_sha256,
-    &kex_method_diffie_hellman_group16_sha512,
     &kex_method_diffie_hellman_group18_sha512,
+    &kex_method_diffie_hellman_group16_sha512,
     &kex_method_diffie_hellman_group14_sha256,
+    &kex_method_diffie_hellman_group_exchange_sha256,
 #ifdef LIBSSH2_KEX_SHA1_ENABLE
     &kex_method_diffie_hellman_group14_sha1,
     &kex_method_diffie_hellman_group1_sha1,

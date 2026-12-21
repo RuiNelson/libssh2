@@ -31,7 +31,8 @@ reference to the security nature of the commit if done prior to the public
 announcement.
 
 - The person discovering the issue, the reporter, reports the vulnerability
-  privately via <https://github.com/libssh2/libssh2/security>.
+  privately via <https://github.com/libssh2/libssh2/security>, or PVR for
+  short.
 
 - Messages that do not relate to the reporting or managing of an undisclosed
   security vulnerability in libssh2 are ignored and no further action is
@@ -85,9 +86,50 @@ announcement.
 - The security webpage on the web site should get the new vulnerability
   mentioned.
 
+# Low/Medium severity issues are public
+
+For all reported vulnerabilities with severity LOW or MEDIUM, the reporter is
+asked to instead submit it publicly in the
+[libssh2 issue tracker](https://github.com/libssh2/libssh2/issues) on GitHub,
+or even better as a [pull-request](https://github.com/libssh2/libssh2/pulls).
+
+If in doubt of the severity, starting out on GitHub PVR is fine.
+
+Asking the reporter to instead submit the issue on GitHub does not necessarily
+imply that we accept it as a vulnerability, but we might. It might also be a
+plain bug. It should be treated as a "let's continue the conversation over
+there in the public" request.
+
+If a reported issue is deemed to be severity HIGH or CRITICAL, it should
+remain on GitHub PVR to be handled privately until a pending releases can be
+shipped that includes a fix for the problem.
+
 # Not security issues
 
 This is an incomplete list of issues that are not considered vulnerabilities.
+
+## On malicious servers
+
+When a vulnerability triggers only because of a malicious server or proxy
+being present, the vulnerability must be *worse* than what damage such an
+attacker can already do to be considered.
+
+Malicious servers can already cause considerable harm, denial of service and
+worse scenarios without having to trigger any special code paths. For example
+by stalling, being terribly slow, sending fake results or by delivering
+enormous amounts of data unexpectedly.
+
+## We assume tests
+
+Issues that are *likely* to be detected by basic testing are not
+vulnerabilities. Users who do not test cannot be expected to have secure
+setups to begin with.
+
+## We assume intelligent life forms
+
+Grossly overcomplicated and *stupid* sequences that are dreamed up by an LLM
+are not vulnerabilities. They must be at least reasonably likely to hurt
+existing users.
 
 ## Small memory leaks
 
@@ -112,11 +154,29 @@ There can be a discussion about what the documentation actually means and how
 to interpret the text, which might end up with us still agreeing that it is a
 security problem.
 
+## Local attackers already present
+
+When an issue can only be attacked or misused by an attacker present on the
+local system or network, the bar is raised. If a local user wrongfully has
+elevated rights on your system enough to attack libssh2, they can probably
+already do much worse harm and the problem is not really in libssh2.
+
 ## Debug & Experiments
 
 Vulnerabilities in features which are off by default (in the build) and
-documented as experimental, or exist only in debug mode, are not eligible for a
-reward and we do not consider them security problems.
+documented as experimental, or exist only in debug mode, are not considered
+security problems.
+
+The same applies to scripts and software which are not installed by default
+through the make install rule.
+
+## Busy-loops
+
+Busy-loops that consume 100% CPU time but eventually end (perhaps due to a set
+timeout value or otherwise) are not considered security problems. Applications
+are supposed to already handle situations when the transfer loop legitimately
+consumes 100% CPU time, so while a prolonged such busy-loop is a nasty bug, we
+do not consider it a security problem.
 
 ## NULL dereferences and crashes
 
